@@ -38,7 +38,7 @@ internal sealed class SlidingStackPanel : Panel
     /// Long enough to read as a move, short enough that a drag across the row does not feel like it
     /// is towing the icons behind it. Windows 11's own taskbar sits in the same region.
     /// </remarks>
-    private static readonly Duration SlideDuration = new(TimeSpan.FromMilliseconds(180));
+    internal static readonly Duration SlideDuration = new(TimeSpan.FromMilliseconds(180));
 
     /// <summary>Where the panel last arranged a child along the stacking axis.</summary>
     /// <remarks>

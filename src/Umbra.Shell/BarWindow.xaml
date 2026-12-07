@@ -345,6 +345,7 @@
                 <MenuItem Header="Settings" Click="OnSettingsClick" Style="{StaticResource DarkMenuItem}" />
                 <Separator Style="{StaticResource MenuSeparatorStyle}" />
                 <MenuItem Header="Refresh tray icons" Click="OnRefreshTrayClick" Style="{StaticResource DarkMenuItem}" />
+                <MenuItem Header="Add pins from the Windows taskbar" Click="OnImportWindowsPinsClick" Style="{StaticResource DarkMenuItem}" />
                 <MenuItem x:Name="HeatmapMenuItem" Header="Wear heatmap" Click="OnHeatmapClick" Style="{StaticResource DarkMenuItem}" />
                 <!-- The motion speed item follows here in Debug builds only. See AddMotionSpeedItem. -->
                 <Separator Style="{StaticResource MenuSeparatorStyle}" />
@@ -373,8 +374,19 @@
               MouseRightButtonUp="OnStartContextMenu"
               HorizontalAlignment="{Binding StartHorizontalAlignment}"
               VerticalAlignment="{Binding StartVerticalAlignment}"
+              Margin="{Binding StartMargin}"
               Width="{Binding StartHitWidth}"
               Height="{Binding StartHitHeight}">
+
+            <!--
+                A centred Start moves with the row as applications open and close, and slides
+                there with the row's icons rather than jumping (BarWindow.OnSlotsChanged). Its own
+                transform, at the button rather than on the glyph, so the hit rectangle goes with
+                it and the drift and press transforms inside are untouched.
+            -->
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="StartSlide" />
+            </Grid.RenderTransform>
 
             <!--
                 The same holographic pane the trailing controls get, centred on the glyph rather

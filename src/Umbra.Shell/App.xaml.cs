@@ -165,7 +165,11 @@ public partial class App : Application
 
         // Tray hosting works (docs/measurements.md step 7), but runs a permanent 100 ms timer,
         // and whether those timers defeat display idle is unmeasured -- so it waits to be asked for.
-        _host = new ShellHost(enableTray: Settings.Tray);
+        // The Start menu opens where our Start button is: centred with a centred row. See
+        // ShellHost.StartMenuAlignmentFor.
+        _host = new ShellHost(
+            enableTray: Settings.Tray,
+            startMenuAlignment: ShellHost.StartMenuAlignmentFor(Settings.Edge, Settings.Alignment));
 
         if (_host.RecoveredFromUncleanExit)
             BringUpLog.Write("recovered Explorer taskbar state from a previous unclean exit");
@@ -432,6 +436,10 @@ public partial class App : Application
     {
         Rendering.Themes.ThemeResources.ApplyToApplication(settings.Theme);
         foreach (BarWindow bar in _bars) bar.ApplyLiveSettings(settings);
+
+        // Start moves between the corner and the head of a centred row with the alignment, and
+        // the Start menu has to follow it there.
+        _host?.AlignStartMenu(settings.Edge, settings.Alignment);
     }
 
     /// <summary>Records that the settings note has been shown, so it never shows again.</summary>

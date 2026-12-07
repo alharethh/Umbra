@@ -2,6 +2,8 @@ using ManagedShell;
 using ManagedShell.Common.Enums;
 using ManagedShell.Common.Logging;
 using Umbra.Shell.Diagnostics;
+using BarEdge = Umbra.Core.Layout.BarEdge;
+using RowAlignment = Umbra.Core.Layout.Alignment;
 
 namespace Umbra.Shell.Shell;
 
@@ -46,7 +48,11 @@ internal sealed class ShellHost : IDisposable
     /// notification area.
     /// </para>
     /// </param>
-    public ShellHost(bool enableTray = true)
+    /// <param name="startMenuAlignment">
+    /// Explorer's <c>TaskbarAl</c> to run with, which decides where the Start menu opens. See
+    /// <see cref="StartMenuAlignmentFor"/>.
+    /// </param>
+    public ShellHost(bool enableTray = true, int startMenuAlignment = 0)
     {
         // Before anything else. ManagedShell reports its own failures to ShellLogger and carries
         // on, so an unattached logger turns every internal fault into silence — which is exactly
@@ -98,7 +104,7 @@ internal sealed class ShellHost : IDisposable
         // §7.0: point Explorer's alignment at ours so the Start menu opens beneath our Start
         // button. Umbra is left-aligned by default, which is TaskbarAl = 0. Restored on exit, and
         // after a hard kill by the same marker file that restores the autohide state.
-        _explorerState.ApplyAlignment(0);
+        _explorerState.ApplyAlignment(startMenuAlignment);
 
         // The load-bearing call. This sets Explorer's taskbar to autohide, which is what releases
         // its reserved work area — without it both bars reserve space and every maximised window
@@ -126,6 +132,25 @@ internal sealed class ShellHost : IDisposable
     }
 
     public ShellManager ShellManager { get; }
+
+    /// <summary>
+    /// The <c>TaskbarAl</c> that opens the Start menu by our Start button: 1, centred, for a
+    /// centred row on a top or bottom bar, where Start now heads the centred block; 0 otherwise.
+    /// </summary>
+    /// <remarks>
+    /// A vertical bar keeps 0 whichever way its row is aligned. The Start menu opens along the
+    /// bottom of the screen whatever edge the bar is on (§7.0), and the bottom-left corner is the
+    /// nearer of the two to a bar down either side's bottom end.
+    /// </remarks>
+    internal static int StartMenuAlignmentFor(BarEdge edge, RowAlignment alignment) =>
+        alignment == RowAlignment.Center && Umbra.Core.Layout.BarEdgeExtensions.IsHorizontal(edge) ? 1 : 0;
+
+    /// <summary>
+    /// Points Explorer's alignment at the bar's, for a live change of edge or alignment. Explorer
+    /// picks the value up as it is written, so the next Start menu opens in the new place.
+    /// </summary>
+    public void AlignStartMenu(BarEdge edge, RowAlignment alignment) =>
+        _explorerState.ApplyAlignment(StartMenuAlignmentFor(edge, alignment));
 
     /// <summary>True when startup had to repair a previous run's unclean exit.</summary>
     public bool RecoveredFromUncleanExit => _explorerState.RecoveredFromUncleanExit;

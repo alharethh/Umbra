@@ -285,6 +285,88 @@ public class LayoutTests
         Assert.True(start.Left > 0.0, "A centred row has no corner to claim.");
     }
 
+    /// <summary>Where an element of <paramref name="length"/> lands when centred between two points.</summary>
+    private static double CentredBetween(double from, double to, double length) => from + (to - from - length) / 2.0;
+
+    /// <summary>
+    /// With a centred row, Start leads the centred block as it does on Windows 11, rather than
+    /// staying in the corner. The bar lays Start and the row out by centring each in the bar with a
+    /// clearance cut off one side; that has to put Start on slot 0 of the block and the row right
+    /// after it, from the first icon to the last.
+    /// </summary>
+    [Theory]
+    [InlineData(BarEdge.Bottom, 0)]
+    [InlineData(BarEdge.Bottom, 1)]
+    [InlineData(BarEdge.Bottom, 9)]
+    [InlineData(BarEdge.Top, 4)]
+    [InlineData(BarEdge.Left, 0)]
+    [InlineData(BarEdge.Left, 1)]
+    [InlineData(BarEdge.Right, 7)]
+    public void Centred_Start_Leads_The_Centred_Block(BarEdge edge, int applications)
+    {
+        BarMetrics bar = new(edge, Alignment.Center);
+        double axis = bar.AxisLength(ScreenWidth, ScreenHeight);
+        double pitch = bar.Slot.Pitch;
+        int slots = applications + 1;
+
+        double startClear = bar.StartTrailClearance(applications);
+        double rowClear = bar.RowLeadClearance;
+        double row = bar.RowSpan(applications);
+
+        if (edge.IsVertical())
+        {
+            // Start is below the row: its clearance is above it, the row's below.
+            Approx.Equal(bar.SlotOrigin(0, slots, axis), CentredBetween(startClear, axis, pitch), 1e-9, "Start");
+            if (applications > 0)
+                Approx.Equal(bar.SlotOrigin(applications, slots, axis), CentredBetween(0, axis - rowClear, row), 1e-9, "row top");
+        }
+        else
+        {
+            Approx.Equal(bar.SlotOrigin(0, slots, axis), CentredBetween(0, axis - startClear, pitch), 1e-9, "Start");
+            if (applications > 0)
+                Approx.Equal(bar.SlotOrigin(1, slots, axis), CentredBetween(rowClear, axis, row), 1e-9, "row start");
+        }
+
+        Assert.Equal(pitch, bar.StartHitExtent);
+    }
+
+    /// <summary>
+    /// The aligned end is untouched: Start in the corner, the row one slot plus the inset along,
+    /// and nothing held clear beyond Start however long the row is.
+    /// </summary>
+    [Theory]
+    [InlineData(BarEdge.Bottom)]
+    [InlineData(BarEdge.Left)]
+    public void Aligned_Start_Stays_In_The_Corner(BarEdge edge)
+    {
+        BarMetrics bar = new(edge, Alignment.Start);
+
+        Assert.Equal(0.0, bar.StartTrailClearance(12));
+        Assert.Equal(bar.RowInset + bar.Slot.Pitch, bar.RowLeadClearance);
+        Assert.Equal(bar.RowInset + bar.Slot.Pitch, bar.StartHitExtent);
+        Assert.Equal(0.0, bar.StartShift(3, 4));
+    }
+
+    /// <summary>
+    /// The shift a centred Start is slid back from when an application opens or closes is exactly
+    /// how far slot 0 of the block moved, so Start and the row's own slide travel together.
+    /// </summary>
+    [Theory]
+    [InlineData(BarEdge.Bottom, 3, 4)]
+    [InlineData(BarEdge.Bottom, 4, 3)]
+    [InlineData(BarEdge.Bottom, 0, 5)]
+    [InlineData(BarEdge.Left, 3, 4)]
+    [InlineData(BarEdge.Right, 6, 2)]
+    public void Centred_Start_Moves_With_Its_Block(BarEdge edge, int before, int after)
+    {
+        BarMetrics bar = new(edge, Alignment.Center);
+        double axis = bar.AxisLength(ScreenWidth, ScreenHeight);
+
+        double moved = bar.SlotOrigin(0, after + 1, axis) - bar.SlotOrigin(0, before + 1, axis);
+
+        Approx.Equal(moved, bar.StartShift(before, after), 1e-9, "Start's shift");
+    }
+
     [Fact]
     public void The_Tray_Drifts_Less_Because_Its_Slots_Are_Smaller()
     {

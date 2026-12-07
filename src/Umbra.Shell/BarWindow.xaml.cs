@@ -124,7 +124,15 @@ internal partial class BarWindow : AppBarWindow
         _fullScreen = host.ShellManager.FullScreenHelper;
         Windows = host.ShellManager.Tasks.GroupedWindows;
 
+        // First run: start from what the Windows taskbar had pinned, not from nothing. With a bar
+        // per monitor the first bar writes the file and the rest load it. See WindowsTaskbarPins.
+        if (!Pins.HadFile) Pins.Import(WindowsTaskbarPins.Read());
+
         _tasks = new TaskbarModel(Windows, Pins);
+
+        // A centred Start sits at the head of the row and moves as it grows. See OnSlotsChanged.
+        _startPlacedFor = Slots.Count;
+        Slots.CollectionChanged += OnSlotsChanged;
 
         // Null when tray hosting is switched off — see ShellHost.
         //
@@ -897,7 +905,7 @@ internal partial class BarWindow : AppBarWindow
             nameof(RowOrientation), nameof(RowRunsFromEnd), nameof(RowAnchor), nameof(RowWidth), nameof(RowHeight),
             nameof(RowHorizontalAlignment), nameof(RowVerticalAlignment), nameof(RowMargin),
             nameof(SlotWidth), nameof(SlotHeight),
-            nameof(StartHorizontalAlignment), nameof(StartVerticalAlignment),
+            nameof(StartHorizontalAlignment), nameof(StartVerticalAlignment), nameof(StartMargin),
             nameof(StartHitWidth), nameof(StartHitHeight), nameof(StartGlyphMargin),
             nameof(TrayHorizontalAlignment), nameof(TrayVerticalAlignment), nameof(TrayMargin),
             nameof(TraySlotWidth), nameof(TraySlotHeight), nameof(TrayIconExtent),
@@ -1721,29 +1729,136 @@ internal partial class BarWindow : AppBarWindow
         _ => PlacementMode.Top,
     };
 
-    /// <summary>The Start button sits at the aligned end, ahead of the icon row.</summary>
+    /// <summary>
+    /// The Start button sits ahead of the icon row: in the corner at the aligned end, and at the
+    /// head of the centred block when the row is centred, as Windows 11 puts it.
+    /// </summary>
+    /// <remarks>
+    /// Centred, it is centred in the bar less <see cref="StartMargin"/>, which is the row's length
+    /// held clear on its far side. That lands it on slot 0 of the centred block
+    /// (<see cref="BarMetrics.StartTrailClearance"/>).
+    /// </remarks>
     public HorizontalAlignment StartHorizontalAlignment =>
-        IsVertical ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        IsVertical || Metrics.Alignment == Alignment.Center ? HorizontalAlignment.Center : HorizontalAlignment.Left;
 
     /// <inheritdoc cref="StartHorizontalAlignment"/>
     public VerticalAlignment StartVerticalAlignment =>
-        IsVertical ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        IsVertical && Metrics.Alignment == Alignment.Start ? VerticalAlignment.Bottom : VerticalAlignment.Center;
 
     /// <summary>
-    /// Hit width, reaching the screen corner on a horizontal bar (§6.5).
+    /// Room held clear on the far side of a centred Start button: the length of the row beside it.
+    /// Nothing at the aligned end.
     /// </summary>
-    public double StartHitWidth => IsVertical ? Metrics.ReservedExtent : Metrics.RowInset + Metrics.Slot.Pitch;
+    /// <remarks>
+    /// Changes whenever an application opens or closes, so <see cref="OnSlotsChanged"/> raises it,
+    /// and slides Start the way the row's own icons slide rather than letting it jump.
+    /// </remarks>
+    public Thickness StartMargin
+    {
+        get
+        {
+            double clear = Metrics.StartTrailClearance(Slots.Count);
+            return IsVertical ? new Thickness(0, clear, 0, 0) : new Thickness(0, 0, clear, 0);
+        }
+    }
+
+    /// <summary>
+    /// Hit width, reaching the screen corner on a horizontal bar (§6.5). A centred Start has no
+    /// corner to reach, so it is one slot.
+    /// </summary>
+    public double StartHitWidth => IsVertical ? Metrics.ReservedExtent : Metrics.StartHitExtent;
 
     /// <inheritdoc cref="StartHitWidth"/>
-    public double StartHitHeight => IsVertical ? Metrics.RowInset + Metrics.Slot.Pitch : Metrics.ReservedExtent;
+    public double StartHitHeight => IsVertical ? Metrics.StartHitExtent : Metrics.ReservedExtent;
 
     /// <summary>
     /// Pushes the glyph off the corner to the Windows 11 inset, leaving the hit rectangle behind it
-    /// reaching all the way in.
+    /// reaching all the way in. Nothing to push when centred: the hit rectangle is the glyph's slot.
     /// </summary>
-    public Thickness StartGlyphMargin => IsVertical
-        ? new Thickness(0, 0, 0, Metrics.RowInset)
-        : new Thickness(Metrics.RowInset, 0, 0, 0);
+    public Thickness StartGlyphMargin
+    {
+        get
+        {
+            double inset = Metrics.StartHitExtent - Metrics.Slot.Pitch;
+            return IsVertical ? new Thickness(0, 0, 0, inset) : new Thickness(inset, 0, 0, 0);
+        }
+    }
+
+    /// <summary>How many applications Start's place was last worked out for.</summary>
+    private int _startPlacedFor;
+
+    /// <summary>How far Start has moved since its slide was last started, waiting to be slid back.</summary>
+    private double _startSlidePending;
+
+    private bool _startSlideQueued;
+
+    /// <summary>
+    /// The row gained or lost an icon. A centred Start moves with it, half a slot per icon.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The row's icons slide to their new places (<see cref="SlidingStackPanel"/>); a Start that
+    /// jumped there would come apart from them for the length of the slide. So Start is drawn where
+    /// it was and slid the same distance, over the same time, with the same easing.
+    /// </para>
+    /// <para>
+    /// One rebuild of the row can insert and remove in a single pass, so the moves are added up and
+    /// slid once. The slide starts at data-binding priority, after this handler but before the
+    /// layout pass that moves Start, so there is no frame in which Start has moved and its slide
+    /// has not begun.
+    /// </para>
+    /// </remarks>
+    private void OnSlotsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        int count = Slots.Count;
+        if (count == _startPlacedFor) return;
+
+        double shift = Metrics.StartShift(_startPlacedFor, count);
+        _startPlacedFor = count;
+
+        OnPropertyChanged(nameof(StartMargin));
+
+        if (shift == 0.0 || !IsLoaded) return;
+
+        _startSlidePending -= shift;
+        if (_startSlideQueued) return;
+
+        _startSlideQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.DataBind, SlideStart);
+    }
+
+    /// <summary>Slides Start from where it was drawn back onto its new place. See <see cref="OnSlotsChanged"/>.</summary>
+    private void SlideStart()
+    {
+        _startSlideQueued = false;
+
+        DependencyProperty axis = IsVertical ? TranslateTransform.YProperty : TranslateTransform.XProperty;
+        DependencyProperty across = IsVertical ? TranslateTransform.XProperty : TranslateTransform.YProperty;
+
+        // From wherever Start is drawn now, so a second change mid-slide carries on from there.
+        double from = _startSlidePending + (double)StartSlide.GetValue(axis);
+        _startSlidePending = 0.0;
+
+        // A slide on the other axis is left over from an edge change; it has nothing to do now.
+        StartSlide.BeginAnimation(across, null);
+        StartSlide.SetValue(across, 0.0);
+
+        if (Math.Abs(from) < 0.5)
+        {
+            StartSlide.BeginAnimation(axis, null);
+            StartSlide.SetValue(axis, 0.0);
+            return;
+        }
+
+        StartSlide.BeginAnimation(axis, new DoubleAnimation(from, 0.0, SlidingStackPanel.SlideDuration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop,
+        });
+
+        // As SlidingStackPanel does: the animation lets go when it ends, and leaves zero behind.
+        StartSlide.SetValue(axis, 0.0);
+    }
 
     /// <summary>Holds the tray off the trailing corner, mirroring the row inset (§6.3).</summary>
     /// <summary>
@@ -1954,19 +2069,16 @@ internal partial class BarWindow : AppBarWindow
     public double SlotHeight => IsVertical ? SlotPitch : ContentBand;
 
     /// <summary>
-    /// Inset from the aligned end (§6.3). Left-alignment leaves nowhere for negative drift to go,
-    /// so the row is held off the corner by the larger of Windows 11's own padding and the peak
-    /// drift offset.
+    /// Room held clear on the Start side of the row (§6.3, §7.1).
     /// </summary>
     /// <remarks>
-    /// The Start button occupies the first slot at the aligned end (§7.1), so the application row
-    /// begins one pitch further along.
+    /// The Start button occupies the first slot, so the application row begins one pitch further
+    /// along: past the inset at the aligned end, and past Start at the head of a centred block,
+    /// which is centred with Start as one (<see cref="BarMetrics.RowLeadClearance"/>).
     /// </remarks>
-    public Thickness RowMargin => Metrics.Alignment == Alignment.Center
-        ? default
-        : IsVertical
-            ? new Thickness(0, 0, 0, Metrics.RowInset + Metrics.Slot.Pitch)
-            : new Thickness(Metrics.RowInset + Metrics.Slot.Pitch, 0, 0, 0);
+    public Thickness RowMargin => IsVertical
+        ? new Thickness(0, 0, 0, Metrics.RowLeadClearance)
+        : new Thickness(Metrics.RowLeadClearance, 0, 0, 0);
 
     /// <summary>
     /// <see cref="TierLevel"/>, as the tier-coloured bindings read it.
@@ -3961,6 +4073,19 @@ internal partial class BarWindow : AppBarWindow
             // was previously silent, which is the state this was found in.
             BringUpLog.Write(ex, $"failed to launch {slot.Key}");
         }
+    }
+
+    /// <summary>
+    /// Pins whatever the Windows taskbar has pinned that this bar does not, after what is here.
+    /// </summary>
+    /// <remarks>
+    /// The first run does this by itself. The menu item is for everyone who ran a version that did
+    /// not, and for pins added to the Windows taskbar since. Nothing already pinned moves.
+    /// </remarks>
+    private void OnImportWindowsPinsClick(object sender, RoutedEventArgs e)
+    {
+        int added = Pins.Import(WindowsTaskbarPins.Read());
+        BringUpLog.Write($"windows pins: {added} added from the menu");
     }
 
     private void OnSlotPinClick(object sender, RoutedEventArgs e)

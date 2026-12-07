@@ -337,4 +337,54 @@ public readonly record struct BarMetrics
             _ => throw new ArgumentOutOfRangeException(nameof(Edge)),
         };
     }
+
+    /// <summary>
+    /// Long-axis extent of the Start button's hit area: one slot, plus the run to the screen corner
+    /// at the aligned end (§6.5). A centred row has no corner to claim, so there it is one slot.
+    /// </summary>
+    public double StartHitExtent => Alignment == Alignment.Center ? Slot.Pitch : RowInset + Slot.Pitch;
+
+    /// <summary>
+    /// How far the application row is held clear of the Start side of the area it is laid out in.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// At the aligned end the row begins one slot past Start, which begins at the inset.
+    /// </para>
+    /// <para>
+    /// <b>A centred row is centred together with Start, as Windows 11 centres it.</b> Start is slot
+    /// 0 of the centred block (<see cref="SlotOrigin"/>), so the row is held one slot clear on
+    /// Start's side, and centring it in what is left puts it exactly one slot past Start. The bar
+    /// used to centre the row on its own and leave Start in the corner, which is the one thing
+    /// centring is meant to stop: the Start button a long way from everything else.
+    /// </para>
+    /// </remarks>
+    public double RowLeadClearance => Alignment == Alignment.Center ? Slot.Pitch : RowInset + Slot.Pitch;
+
+    /// <summary>
+    /// How far a centred Start button is held clear of the far side of the area it is laid out in:
+    /// the length of the row beside it. Centring Start in what is left lands it on slot 0 of the
+    /// centred block. Zero at the aligned end, where Start sits in the corner.
+    /// </summary>
+    /// <param name="applicationCount">Icons in the row beside Start, Start not counted.</param>
+    public double StartTrailClearance(int applicationCount) =>
+        Alignment == Alignment.Center ? RowSpan(applicationCount) : 0.0;
+
+    /// <summary>
+    /// How far a centred Start button moves along the long axis when the row beside it changes
+    /// length: positive is rightwards on a horizontal bar and downwards on a vertical one. Zero at
+    /// the aligned end, where Start does not move.
+    /// </summary>
+    /// <remarks>
+    /// The block grows from its middle, half a slot each way per icon. Start leads it, which is
+    /// leftwards on a horizontal bar and downwards on a vertical one, where Start is the bottom-most
+    /// slot (§7.3).
+    /// </remarks>
+    public double StartShift(int applicationsBefore, int applicationsAfter)
+    {
+        if (Alignment != Alignment.Center) return 0.0;
+
+        double half = (applicationsAfter - applicationsBefore) * Slot.Pitch / 2.0;
+        return Edge.IsVertical() ? half : -half;
+    }
 }

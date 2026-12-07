@@ -57,6 +57,13 @@ internal sealed class PinSettings
         "Umbra",
         "pinned-apps.txt");
 
+    /// <summary>
+    /// Whether the pin file was there when this was loaded. False only on a first run — or after
+    /// someone deleted the file to start again — which is when the Windows taskbar's own pins are
+    /// brought across (<see cref="WindowsTaskbarPins"/>).
+    /// </summary>
+    public bool HadFile { get; private set; }
+
     /// <summary>Raised when the set or order of pins changes.</summary>
     public event Action? Changed;
 
@@ -193,6 +200,41 @@ internal sealed class PinSettings
         Save();
 
         return key;
+    }
+
+    /// <summary>
+    /// Pins applications pinned somewhere else — the Windows taskbar — after the ones already
+    /// here, in the order given.
+    /// </summary>
+    /// <returns>How many were pinned. Writes the file and raises <see cref="Changed"/> once, if any were.</returns>
+    /// <remarks>
+    /// Anything already pinned is left where it is rather than moved or pinned twice. Matched on
+    /// the recorded path as well as the key, as <see cref="PinExecutable"/> does: an application
+    /// pinned here from its window is keyed by its app user model ID, while one arriving from a
+    /// shortcut is keyed by its executable, and the two would otherwise sit side by side.
+    /// </remarks>
+    public int Import(IEnumerable<PinnedApp> pins)
+    {
+        ArgumentNullException.ThrowIfNull(pins);
+
+        int added = 0;
+
+        foreach (PinnedApp pin in pins)
+        {
+            if (string.IsNullOrWhiteSpace(pin.Key) || IsPinned(pin.Key)) continue;
+            if (!pin.IsPackaged && _pins.Any(p => AppIdentity.Same(p.Path, pin.Path))) continue;
+
+            _pins.Add(pin);
+            added++;
+        }
+
+        if (added > 0)
+        {
+            Save();
+            BringUpLog.Write($"pinned {added} applications from the Windows taskbar");
+        }
+
+        return added;
     }
 
     private static string DisplayNameFor(string path)
@@ -375,7 +417,8 @@ internal sealed class PinSettings
     {
         try
         {
-            if (!File.Exists(_path)) return;
+            HadFile = File.Exists(_path);
+            if (!HadFile) return;
 
             foreach (string line in File.ReadAllLines(_path))
             {
